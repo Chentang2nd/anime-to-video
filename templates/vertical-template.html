@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>动画模板 — 竖屏视频</title>
+  <!--
+    ============================================================
+    anime-to-video 竖屏模板
+    ============================================================
+    使用说明：
+    1. 修改 <body> 中的标题、SVG 内容、状态面板
+    2. 修改 <script> 中的动画逻辑（runDemo 函数）
+    3. 保持 #debug-info 元素和自动播放逻辑不变
+    4. SVG 元素需要 transform 动画时，加 style="transform-box: fill-box"
+    5. 页面加载后 2 秒自动播放动画（录制脚本依赖此行为）
+    6. 需要配音对齐节奏时，用 T('segId', fallbackMs) 代替硬编码的 wait(ms)，
+       segId 对应 narration.json 里的分段 id（见 SKILL.md「配音工作流」）
+    ============================================================
+  -->
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0e1a;
+      color: #e0e6f0;
+      font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+      width: 1080px;
+      height: 1920px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+    }
+
+    /* 顶部标题区 */
+    .header {
+      width: 100%;
+      padding: 50px 40px 30px;
+      text-align: center;
+      background: linear-gradient(180deg, #0d1525 0%, #0a0e1a 100%);
+    }
+    .header h1 {
+      font-size: 52px;
+      margin-bottom: 12px;
+      background: linear-gradient(135deg, #00d4ff, #7b2ff7);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .header .subtitle {
+      color: #8899bb;
+      font-size: 24px;
+    }
+
+    /* SVG 容器 — 替换为你的 SVG 内容 */
+    .svg-container {
+      width: 1080px;
+      flex-shrink: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      padding: 10px 20px;
+    }
+    .svg-container svg {
+      width: 1040px;
+      height: auto;
+    }
+
+    /* SVG transform 支持（关键！） */
+    .svg-container svg [id],
+    .svg-container svg .animatable {
+      transform-box: fill-box;
+    }
+
+    /* 阶段指示器 */
+    .phase-indicator {
+      text-align: center;
+      font-size: 32px;
+      font-weight: 700;
+      color: #00d4ff;
+      min-height: 50px;
+      padding: 10px 40px;
+      width: 100%;
+    }
+
+    /* 状态面板 */
+    .status-panel {
+      display: flex;
+      gap: 20px;
+      justify-content: center;
+      margin-top: 10px;
+      flex-wrap: wrap;
+    }
+    .status-item {
+      background: #1a2332;
+      border: 1px solid #2a3a5c;
+      border-radius: 12px;
+      padding: 14px 28px;
+      text-align: center;
+      min-width: 180px;
+    }
+    .status-label { font-size: 16px; color: #6b7d99; margin-bottom: 6px; }
+    .status-value { font-size: 22px; font-weight: 700; }
+
+    /* 原理说明 */
+    .description {
+      margin: 16px 40px 0;
+      background: #0d1320;
+      border-left: 4px solid #00d4ff;
+      padding: 20px 30px;
+      border-radius: 0 10px 10px 0;
+      font-size: 18px;
+      line-height: 1.8;
+      color: #a0aec0;
+    }
+
+    /* 隐藏按钮 — 录制时自动播放 */
+    .controls { display: none; }
+
+    #debug-info {
+      position: fixed;
+      bottom: 10px;
+      right: 10px;
+      font-size: 14px;
+      color: #555;
+      font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+  <!-- ==================== 顶部标题 ==================== -->
+  <div class="header">
+    <h1 id="main-title">动画标题</h1>
+    <p class="subtitle">副标题说明</p>
+  </div>
+
+  <!-- ==================== SVG 动画区域 ==================== -->
+  <!-- 替换为你的 SVG 内容 -->
+  <div class="svg-container">
+    <svg id="animation-svg" width="820" height="480" viewBox="0 0 820 480">
+      <defs>
+        <filter id="glow">
+          <feGaussianBlur stdDeviation="3" result="coloredBlur"/>
+          <feMerge>
+            <feMergeNode in="coloredBlur"/>
+            <feMergeNode in="SourceGraphic"/>
+          </feMerge>
+        </filter>
+      </defs>
+
+      <!-- ====== 示例元素 ====== -->
+      <rect id="element-1" x="100" y="200" width="100" height="100" rx="8"
+            fill="#00d4ff" opacity="0" style="transform-origin: center;"/>
+      <rect id="element-2" x="300" y="200" width="100" height="100" rx="8"
+            fill="#7b2ff7" opacity="0" style="transform-origin: center;"/>
+      <rect id="element-3" x="500" y="200" width="100" height="100" rx="8"
+            fill="#00ff88" opacity="0" style="transform-origin: center;"/>
+
+      <text x="410" y="30" text-anchor="middle" fill="#e0e6f0" font-size="16" font-weight="700">
+        示例动画区域
+      </text>
+    </svg>
+  </div>
+
+  <!-- ==================== 阶段指示器 ==================== -->
+  <div class="phase-indicator" id="phase-text">准备中...</div>
+
+  <!-- ==================== 状态面板 ==================== -->
+  <!-- 根据需要修改或删除 -->
+  <div class="status-panel">
+    <div class="status-item">
+      <div class="status-label">状态 1</div>
+      <div class="status-value" id="status-1" style="color: #666;">--</div>
+    </div>
+    <div class="status-item">
+      <div class="status-label">状态 2</div>
+      <div class="status-value" id="status-2" style="color: #666;">--</div>
+    </div>
+  </div>
+
+  <!-- ==================== 说明文字 ==================== -->
+  <div class="description">
+    <b style="color:#00d4ff;">说明：</b><br>
+    在此处填写动画的原理说明文字。<br>
+    支持多行文本。
+  </div>
+
+  <!-- ==================== 隐藏按钮 ==================== -->
+  <div class="controls">
+    <button id="btn-play" style="display:none">▶</button>
+    <button id="btn-reset" style="display:none">↻</button>
+  </div>
+
+  <div id="debug-info">Loading...</div>
+
+  <!-- ==================== 配音时长占位块 ====================
+       由 scripts/inject-timings.js 写入（初始为空对象，未配音时用 T() 的 fallback 值）
+       ============================================================ -->
+  <script id="narration-timings" type="application/json">{}</script>
+
+  <!-- ==================== 脚本 ==================== -->
+  <script type="module">
+    // ============ 1. 加载 anime.js（双重 CDN 回退） ============
+    let animeLib = null;
+
+    async function loadAnime() {
+      try {
+        const mod = await import('https://cdn.jsdelivr.net/npm/animejs@4.5.0/+esm');
+        console.log('[template] Anime.js loaded:', Object.keys(mod));
+        return mod;
+      } catch (e) {
+        console.error('[template] CDN +esm failed, trying direct path...', e);
+        try {
+          const mod2 = await import('https://cdn.jsdelivr.net/npm/animejs@4.5.0/dist/bundles/anime.esm.min.js');
+          return mod2;
+        } catch (e2) {
+          console.error('[template] All CDN imports failed:', e2);
+          return null;
+        }
+      }
+    }
+
+    // ============ 2. 工具函数 ============
+    function wait(ms) {
+      return new Promise(r => setTimeout(r, ms));
+    }
+
+    // 配音时长：inject-timings.js 会把 narration.json 各段的 waitMs 写入
+    // #narration-timings。没配音（占位块仍是 {}）时，T() 返回 fallbackMs，
+    // 页面可以直接单独预览动画节奏。
+    const TIMINGS = JSON.parse(document.getElementById('narration-timings').textContent || '{}');
+    function T(id, fallbackMs) { return TIMINGS[id] ?? fallbackMs; }
+
+    // requestAnimationFrame 驱动的数值动画（最可靠的方式）
+    function animateValue(from, to, duration, callback) {
+      return new Promise(resolve => {
+        const start = performance.now();
+        function step(now) {
+          const elapsed = now - start;
+          const progress = Math.min(elapsed / duration, 1);
+          // easeInOutQuad 缓动
+          const eased = progress < 0.5
+            ? 2 * progress * progress
+            : 1 - Math.pow(-2 * progress + 2, 2) / 2;
+          callback(from + (to - from) * eased);
+          if (progress < 1) requestAnimationFrame(step);
+          else resolve();
+        }
+        requestAnimationFrame(step);
+      });
+    }
+
+    // requestAnimationFrame 驱动的粒子移动（用于 SVG 属性动画）
+    function animateParticle(el, startX, endX, duration, delay = 0, loop = true) {
+      let startTime = null;
+      function loopFn(now) {
+        if (!startTime) startTime = now + delay;
+        const elapsed = now - startTime;
+        if (elapsed < 0) { requestAnimationFrame(loopFn); return; }
+        const progress = (elapsed % duration) / duration;
+        el.setAttribute('cx', String(Math.round(startX + (endX - startX) * progress)));
+        if (loop) requestAnimationFrame(loopFn);
+      }
+      requestAnimationFrame(loopFn);
+    }
+
+    // ============ 3. DOM 元素引用 ============
+    const phaseText = document.getElementById('phase-text');
+    const debugInfo = document.getElementById('debug-info');
+    // 添加你的 DOM 引用...
+
+    // ============ 4. 辅助函数 ============
+    function setPhase(text, color) {
+      phaseText.textContent = text;
+      phaseText.style.color = color;
+    }
+
+    // ============ 5. 主动画流程 ============
+    // 修改此函数来实现你的动画逻辑
+    async function runDemo() {
+      const { animate, stagger } = animeLib;
+
+      // ---- 阶段 1：标题 ----
+      // 用 T('seg1', 2000)：配好音后播 narration.json 里 seg1 段的真实时长，
+      // 没配音时回退到 2000ms，方便先单独预览动画节奏
+      setPhase('阶段 1：初始状态', '#888');
+      await wait(T('seg1', 2000));
+
+      // ---- 阶段 2：元素出现 ----
+      setPhase('阶段 2：变化开始', '#ffcc00');
+      animate('#element-1', {
+        opacity: [0, 1],
+        scale: [0.5, 1],
+        duration: 800,
+        ease: 'outBack',
+      });
+      await wait(T('seg2', 1000));
+
+      // ---- 阶段 3：更多元素 ----
+      setPhase('阶段 3：过程展开', '#00ff88');
+      animate('#element-2', {
+        opacity: [0, 1],
+        x: [-50, 0],
+        duration: 800,
+        delay: stagger(100),
+      });
+      await wait(T('seg3', 1500));
+
+      // ---- 阶段 4：完成 ----
+      setPhase('阶段 4：最终状态', '#00d4ff');
+      animate('#element-3', {
+        opacity: [0, 1],
+        scale: [0.5, 1],
+        duration: 600,
+        ease: 'outElastic',
+      });
+      await wait(T('seg4', 3000));
+
+      // ---- 结束 ----
+      setPhase('✅ 完成', '#00ff88');
+      await wait(3000);
+    }
+
+    // ============ 6. 事件绑定 ============
+    document.getElementById('btn-play')?.addEventListener('click', () => {
+      setTimeout(runDemo, 100);
+    });
+
+    // ============ 7. 初始化与自动播放 ============
+    async function init() {
+      debugInfo.textContent = 'Loading...';
+      animeLib = await loadAnime();
+
+      if (animeLib && animeLib.animate) {
+        debugInfo.textContent = 'Ready ✓';
+        console.log('[template] animate:', typeof animeLib.animate);
+        console.log('[template] stagger:', typeof animeLib.stagger);
+        // 录制模式：2 秒后自动播放
+        setTimeout(() => { runDemo(); }, 2000);
+      } else {
+        debugInfo.textContent = 'FAILED';
+        setPhase('⚠ anime.js 加载失败', '#ff4444');
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
